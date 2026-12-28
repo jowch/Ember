@@ -1,0 +1,59 @@
+name: PR description
+
+# Takes Claude session links (https://claude.ai/code/session_...) out of a
+# PR's description when it's opened, reopened or edited. The GitHub connector
+# adds one in a footer to every description it saves, so a description edited
+# later gets it back, and this takes it out again.
+#
+# Neither existing workflow runs on a description edit: check.yaml and
+# bench.yaml use pull_request's default types (opened, synchronize, reopened).
+# This one starts a runner only when the description has a session link, and
+# its own edit starts nothing, because events made with GITHUB_TOKEN start no
+# workflows.
+#
+# pull_request_target runs the base branch's copy, with a token that can write
+# even on a fork's PR. So the job checks out only .github/pr-body from the base
+# branch and never runs the PR's code; the description reaches the script as
+# JSON from the API, never through the shell.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+  pull_request:
+    paths:
+      - '.github/pr-body/**'
+      - '.github/workflows/pr-body.yaml'
+
+permissions: {}
+
+jobs:
+  strip-session-links:
+    if: github.event_name == 'pull_request_target' && contains(github.event.pull_request.body, 'claude.ai/code/session_')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/pr-body
+          persist-credentials: false
+      - run: node .github/pr-body/strip-session-links.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+
+  # A change to the script is tested on the PR's own copy.
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/pr-body
+          persist-credentials: false
+      - run: node --test .github/pr-body/*.test.mjs
